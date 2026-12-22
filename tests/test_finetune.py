@@ -88,3 +88,14 @@ def test_training_lifecycle(tmp_path, monkeypatch):
     assert Engine().ready() == models.validate_seg(
         (tmp_path / "current.onnx").resolve(), digests[0]
     )
+    from training.registry import check_exposure
+
+    check_exposure(
+        source, digest, [{"image_id": "new", "group": "new", "bottle_id": "new"}]
+    )
+    with pytest.raises(ValueError, match="overlapping"):
+        check_exposure(
+            source,
+            digest,
+            [{"image_id": "new", "group": rows[0]["group"], "bottle_id": "new"}],
+        )

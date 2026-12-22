@@ -54,6 +54,20 @@ def gate(previous: dict, candidate: dict):
         raise ValueError("regression or unmet acceptance criteria")
 
 
+def check_exposure(model: Path, digest: str, samples: list):
+    record = json.loads(model.with_suffix(".exposure.json").read_text())
+    seen = record["exposure"]
+    if record["sha256"] != digest or "__unknown_parent__" in seen["group"]:
+        raise ValueError("unverified training history")
+    for key, field in (
+        ("image_sha", "image_id"),
+        ("group", "group"),
+        ("bottle_id", "bottle_id"),
+    ):
+        if not seen[key] or set(seen[key]).intersection(r[field] for r in samples):
+            raise ValueError("missing or overlapping training history")
+
+
 def promote(root: Path, model: Path, previous: dict, candidate: dict):
     gate(previous, candidate)
     root.mkdir(exist_ok=True, parents=True)
@@ -63,6 +77,7 @@ def promote(root: Path, model: Path, previous: dict, candidate: dict):
     digest = hashlib.sha256(model.read_bytes()).hexdigest()
     if digest != candidate["model_sha"]:
         raise ValueError("model digest changed")
+    check_exposure(model, digest, candidate["samples"])
     validate_seg(model, digest)
     subprocess.run(
         [sys.executable, "-m", "pytest", "-q"],

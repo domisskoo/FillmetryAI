@@ -11,12 +11,16 @@ import numpy as np
 
 
 def render(job):
-    root, seed, size = job
+    root, seed, size, background = job
     name = root / f"cycles-{seed:08d}"
     marker = name.with_suffix(".json")
     if marker.exists():
         row = json.loads(marker.read_text())
-        if row["camera"]["size"] != size or row["version"] != "cycles2":
+        if (
+            row.get("background", "bar") != background
+            or row["camera"]["size"] != size
+            or row["version"] != "cycles2"
+        ):
             raise ValueError("use a new folder for a different resolution")
         if name.with_suffix(".png").is_file() and name.with_suffix(".npz").is_file():
             return row
@@ -35,6 +39,7 @@ def render(job):
                 "-P",
                 str(Path(__file__).with_name("cycles.py")),
                 "--",
+                background,
                 str(name.resolve()),
                 str(seed),
                 str(size),
@@ -59,10 +64,15 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     for key, v in [("count", 4), ("start", 0), ("size", 384), ("workers", 1)]:
         parser.add_argument("--" + key, type=int, default=v)
+    parser.add_argument("--background", choices=["bar", "single"], default="bar")
     a = parser.parse_args()
     a.out.mkdir(exist_ok=True, parents=True)
     with ProcessPoolExecutor(a.workers) as pool:
         for row in pool.map(
-            render, ((a.out, i, a.size) for i in range(a.start, a.start + a.count))
+            render,
+            (
+                (a.out, i, a.size, a.background)
+                for i in range(a.start, a.start + a.count)
+            ),
         ):
             print(json.dumps(row), flush=True)

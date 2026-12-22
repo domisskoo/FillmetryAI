@@ -180,3 +180,54 @@ def test_time_limit(monkeypatch):
     monkeypatch.setenv("API_KEY", "key")
     c = TestClient(api.app, headers={"X-API-Key": "key"})
     assert c.post("/v1/analyze", files={"photo": image()}).status_code == 504
+
+
+def test_conflicting_reflection():
+    from bottle_volume.liquid import locate
+
+    rgb = np.full((300, 100, 3), 220, np.uint8)
+    rgb[80:] = 130
+    rgb[213:] = 95
+    rgb[213:215] = 20
+    y, _, report, error = locate(rgb, 0, np.full(300, 50), np.full(300, 90), {}, True)
+    assert y is None and error == "interface_conflict" and report["meniscus"]
+
+
+def test_second_view_used():
+    side = cv.imdecode(np.frombuffer(image(), np.uint8), 1)
+    side[:, :65] = 200
+    side[:, 115:] = 200
+    result = engine().analyze(
+        image(), cv.imencode(".png", side)[1].tobytes(), ocr=False, level=0.5
+    )
+    assert result.profile.paired and result.profile.view_quality > 0.9
+    assert max(result.profile.depth) < max(result.profile.width)
+
+
+def test_gate_rejects_regressions_and_simulations():
+    report = {
+        "manifest_sha": "paired",
+        "split": "test",
+        "mode": "AUTO",
+        "groups": {"source": {"measured": {}}},
+        "samples": [
+            {"image_id": "id", "source": "measured", "ok": True, "accepted": 4}
+        ],
+        "overall": {
+            "success": 1,
+            "accepted": {"mae": 4},
+            "accepted_visible": 1,
+            "false_accept_per_input": 0,
+        },
+    }
+    gate(report, report)
+    for change in (
+        {"success": 0.9},
+        {"accepted_visible": 0.9},
+        {"accepted": {"mae": 22}},
+        {"false_accept_per_input": 0.1},
+    ):
+        with pytest.raises(ValueError, match="regression"):
+            gate(report, {**report, "overall": {**report["overall"], **change}})
+    with pytest.raises(ValueError, match="real measurements"):
+        gate(report, {**report, "groups": {"source": {"simulation": {}}}})

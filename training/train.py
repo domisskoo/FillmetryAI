@@ -180,8 +180,21 @@ def train(a):
         else Net(not (a.resume or a.scratch or a.init_checkpoint))
     ).to(device)
     lineage = []
+    exposure = {
+        key: {r[key] for r in rows if r["split"] != "test"}
+        for key in ("group", "bottle_id", "image_sha")
+    }
+
+    def inherit(parent):
+        if not parent.get("exposure"):
+            # Earlier checkpoints can be fine-tuned, but require a lineage audit.
+            exposure["group"].add("__unknown_parent__")
+        for key, values in parent.get("exposure", {}).items():
+            exposure[key].update(values)
+
     if a.init_checkpoint:
         old = torch.load(a.init_checkpoint, map_location="cpu", weights_only=True)
+        inherit(old)
         net.load_state_dict(old["model"])
         lineage = old.get("lineage", []) + [
             {
@@ -201,6 +214,7 @@ def train(a):
             or state.get("content", content.hexdigest()) != content.hexdigest()
         ):
             raise ValueError("manifest changed")
+        inherit(state)
         net.load_state_dict(state["model"])
         opt.load_state_dict(state["opt"])
         lineage = state.get("lineage", [])
@@ -274,6 +288,7 @@ def train(a):
         best = min(best, value)
         state = {
             "model": net.state_dict(),
+            "exposure": {k: sorted(v) for k, v in exposure.items()},
             "lineage": lineage,
             "scheduler": scheduler.state_dict(),
             "loss": a.loss,
@@ -324,6 +339,15 @@ def train(a):
             np.testing.assert_allclose(out, ref, atol=2e-4, rtol=1e-4, equal_nan=False)
             diffs.append(float(np.max(abs(out - ref))))
     path.replace(final)
+    final.with_suffix(".exposure.json").write_text(
+        json.dumps(
+            {
+                "sha256": hashlib.sha256(final.read_bytes()).hexdigest(),
+                "exposure": {k: sorted(v) for k, v in exposure.items()},
+                "lineage": lineage,
+            }
+        )
+    )
     print(
         "max_abs_diff",
         max(diffs),

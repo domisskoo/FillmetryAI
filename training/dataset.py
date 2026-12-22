@@ -46,7 +46,7 @@ def partition(group: str) -> str:
 
 
 def import_labpics(root: Path, out: Path):
-    """Import only vessel silhouettes, never interpret Filled as liquid or ml."""
+    """Import explicit vessel, liquid and transparent masks without inferring ml."""
     out.mkdir(parents=True, exist_ok=True)
     for mask in root.rglob("*.png"):
         if mask.parent.name == "1_Vessel":

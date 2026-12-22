@@ -88,6 +88,10 @@ def evaluate(a):
             continue
         cap = row["nominal_capacity_ml"]
         true = row["actual_ml"]
+        if not (0 < cap <= 50000 and 0 <= true <= cap):
+            raise ValueError("invalid measured volume")
+        if row["source"] == "measured" and type(row.get("visible")) is not bool:
+            raise ValueError("annotate surface visibility for measured evaluation")
         data = (a.manifest.parent / row["image"]).read_bytes()
         start = time.perf_counter()
         result = engine.analyze(

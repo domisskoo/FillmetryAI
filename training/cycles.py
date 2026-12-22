@@ -11,6 +11,7 @@ from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+single = sys.argv[-4] == "single"
 out = Path(sys.argv[-3])
 seed = int(sys.argv[-2])
 size = int(sys.argv[-1])
@@ -156,7 +157,7 @@ if seed % 3 == 1:
     mesh("paper", label, material(u(0.2, 0.96, 3)))
 cube((0, 0, -0.08), (10, 9, 0.16), (0.18, 0.07, 0.025))
 cube((0, 3.1, 2), (12, 0.2, 6), (0.2, 0.11, 0.08))
-for z in [0, 1.6, 3.2]:
+for z in [] if single else [0, 1.6, 3.2]:
     cube((0, 2.4, z), (9, 1, 0.08), (0.3, 0.15, 0.07))
     for x in np.linspace(-3, 3, 14):
         height = u(0.7, 1.36)
@@ -286,6 +287,7 @@ row = {
     },
     "version": "cycles2",
     "seed": seed,
+    "background": "single" if single else "bar",
     "classes": [
         "bottle",
         "liquid",

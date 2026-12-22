@@ -81,6 +81,7 @@ def locate(
         fill = strip(liquid).mean(1)
         radius = max(k, int(0.035 * n))
         signals["mask"] = np.maximum(0, np.roll(fill, -radius) - np.roll(fill, radius))
+        signals["mask"][:radius] = signals["mask"][-radius:] = 0
         score += 0.28 * signals["mask"]
     if "surface" in maps:
         signals["surface"] = strip(maps["surface"]).mean(1)
@@ -149,12 +150,25 @@ def locate(
         np.mean([abs(v - level) for v in report["methods"].values()])
     )
     if report["meniscus"]:
+        # A specular dip can imitate a meniscus. Retain the strongest
+        # independent boundary evidence even when the dip is convincing.
+        methods = report["methods"]
+        offset = min(
+            (abs(methods[key] - level) for key in ("edge", "color") if key in methods),
+            default=1.0,
+        )
+        report["photometric_offset"] = offset
+        if offset > 0.08 or (
+            len(ranked) > 1 and abs(methods.get("edge", level) - level) > 0.08
+        ):
+            return None, label, report, "interface_conflict"
         report["disagreement"] = float(
             np.mean(
-                [
+                [offset]
+                + [
                     abs(v - level)
-                    for k, v in report["methods"].items()
-                    if k in ("meniscus", "mask", "surface")
+                    for key, v in methods.items()
+                    if key in ("meniscus", "mask", "surface")
                 ]
             )
         )
