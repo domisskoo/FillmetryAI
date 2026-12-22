@@ -14,6 +14,7 @@ from bottle_volume.models import CLASSES
 def load(path: Path) -> list:
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     ids = {}
+    seen = {}
     train_only = {r["group"] for r in rows if r.get("train_only")}
     for r in rows:
         if (
@@ -24,6 +25,18 @@ def load(path: Path) -> list:
             raise ValueError("inconsistent design group")
         # External samples with unknown identities stay in training only.
         r["split"] = "train" if r["group"] in train_only else partition(r["group"])
+        for key in ("image", "annotation"):
+            if key not in r:
+                continue
+            f = (path.parent / r[key]).resolve()
+            if key == "annotation" and not f.is_relative_to(path.parent.resolve()):
+                raise ValueError("unsafe annotation path")
+            if key == "image":
+                with f.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                if seen.setdefault(digest, r["group"]) != r["group"]:
+                    raise ValueError("image repeated across groups")
+                r["image_sha"] = digest
     return rows
 
 
@@ -50,11 +63,18 @@ def import_labpics(root: Path, out: Path):
         name = hashlib.sha256(str(mask).encode()).hexdigest()[:20]
         masks = np.zeros((len(CLASSES), *m.shape), np.uint8)
         masks[0] = m > 0
+        classes = ["bottle"]
+        if mask.parent.name == "FullImage":
+            for label in ("liquid", "transparent"):
+                f = mask.with_name(label.title() + ".png")
+                if f.exists():
+                    masks[CLASSES.index(label)] = cv.imread(str(f), 0) > 0
+                    classes.append(label)
         np.savez_compressed(out / (name + ".npz"), masks=masks)
         yield {
             "image": str(image.resolve()),
             "annotation": name + ".npz",
-            "classes": ["bottle"],
+            "classes": classes,
             "source": "LabPics",
             "group": "labpics",
             "bottle_id": name,

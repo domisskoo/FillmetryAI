@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import random
 from pathlib import Path
 
@@ -41,7 +42,8 @@ class Net(nn.Module):
 
 
 class Samples(Dataset):
-    def __init__(self, rows, root, split, reg):
+    def __init__(self, rows, root, split, reg, cache=None):
+        self.cache = cache
         self.rows = [
             r
             for r in rows
@@ -83,6 +85,25 @@ class Samples(Dataset):
                     for v in f["masks"]
                 ]
             )
+        if not set(r["classes"]).intersection(CLASSES):
+            raise ValueError("no supervised labels")
+        if self.cache and self.augment:
+            file = self.cache / (r["image_sha"] + ".npz")
+            if file.is_file():
+                with np.load(file) as teacher:
+                    m = m.astype("f")
+                    for label in ("bottle", "transparent", "liquid"):
+                        if label not in r["classes"]:
+                            continue
+                        if label == "liquid" and not (
+                            r.get("liquid_only") or r["source"] == "simulation"
+                        ):
+                            continue
+                        k = CLASSES.index(label)
+                        m[k] = (
+                            0.8 * m[k]
+                            + 0.2 * teacher["filled" if label == "liquid" else label]
+                        )
         if self.augment and random.random() < 0.5:
             im, m = im[:, ::-1], m[:, :, ::-1]
         x = torch.from_numpy(im.copy()).permute(2, 0, 1).float() / 255
@@ -92,38 +113,101 @@ class Samples(Dataset):
         return x, torch.from_numpy(m.copy()).float(), valid
 
 
+def segmentation_loss(logits, y, valid, kind):
+    """Class-balanced Dice and focal BCE, with extra weight on thin surfaces."""
+    z = logits.float()
+    bce = nn.functional.binary_cross_entropy_with_logits(z, y, reduction="none")
+    keep = valid[:, :, 0, 0].float()
+    if kind == "bce":
+        return (bce.mean((2, 3)) * keep).sum() / keep.sum()
+    p = z.sigmoid()
+    dice = 1 - (2 * (p * y).sum((2, 3)) + 1) / (p.sum((2, 3)) + y.sum((2, 3)) + 1)
+    weights = keep.clone()
+    weights[:, CLASSES.index("surface")] *= 3
+    focal = (bce * (p - y).square()).mean((2, 3))
+    return ((dice + focal + bce.mean((2, 3)) * 0.4) * weights).sum() / weights.sum()
+
+
+def save(state, path):
+    tmp = path.with_suffix(".tmp")
+    torch.save(state, tmp)
+    tmp.replace(path)
+
+
+def teacher_predictions(path, x):
+    return torch.from_numpy(
+        np.concatenate([run(path, item[None])[0] for item in x.detach().cpu().numpy()])
+    ).to(x.device)
+
+
 def train(a):
     random.seed(a.seed)
     np.random.seed(a.seed)
     torch.manual_seed(a.seed)
     rows = load(a.manifest)
     digest = hashlib.sha256(a.manifest.read_bytes()).hexdigest()
+    content = hashlib.sha256()
+    for r in rows:
+        content.update(r["image_sha"].encode())
+        if "annotation" in r:
+            with (a.manifest.parent / r["annotation"]).open("rb") as f:
+                content.update(hashlib.file_digest(f, "sha256").digest())
     device = "cuda" if torch.cuda.is_available() else "cpu"
     amp = device == "cuda"
     scaler = torch.amp.GradScaler(device, enabled=amp)
     reg = a.regression
     loaders = [
         DataLoader(
-            Samples(rows, a.manifest.parent, s, reg),
+            Samples(rows, a.manifest.parent, s, reg, a.teacher_cache),
             batch_size=a.batch,
             shuffle=s == "train",
         )
         for s in ("train", "val")
     ]
+    if a.resume and a.init_checkpoint:
+        raise ValueError("use resume or init-checkpoint")
+    if not a.resume and any((a.out / name).exists() for name in ("best.pt", "last.pt")):
+        raise ValueError("choose a new run directory")
+    if a.teacher and reg:
+        raise ValueError("teacher needs segmentation")
+    if a.teacher:
+        from bottle_volume.models import validate_seg
+
+        validate_seg(a.teacher, a.teacher_sha)
     net = (
         nn.Sequential(nn.Linear(6, 16), nn.ReLU(), nn.Linear(16, 1), nn.Tanh())
         if reg
-        else Net(not (a.resume or a.scratch))
+        else Net(not (a.resume or a.scratch or a.init_checkpoint))
     ).to(device)
+    lineage = []
+    if a.init_checkpoint:
+        old = torch.load(a.init_checkpoint, map_location="cpu", weights_only=True)
+        net.load_state_dict(old["model"])
+        lineage = old.get("lineage", []) + [
+            {
+                "version": old["version"],
+                "dataset": old["dataset"],
+                "sha256": hashlib.sha256(a.init_checkpoint.read_bytes()).hexdigest(),
+            }
+        ]
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr)
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, patience=2, factor=0.5)
     a.out.mkdir(parents=True, exist_ok=True)
     start, best, stale = 0, float("inf"), 0
     if a.resume:
         state = torch.load(a.out / "last.pt", map_location="cpu", weights_only=True)
-        if state["dataset"] != digest:
+        if (
+            state["dataset"] != digest
+            or state.get("content", content.hexdigest()) != content.hexdigest()
+        ):
             raise ValueError("manifest changed")
         net.load_state_dict(state["model"])
         opt.load_state_dict(state["opt"])
+        lineage = state.get("lineage", [])
+        if "scheduler" in state:
+            scheduler.load_state_dict(state["scheduler"])
+        if amp and state.get("cuda_rng"):
+            torch.cuda.set_rng_state_all(state["cuda_rng"])
         scaler.load_state_dict(state["scaler"])
         start, best, stale = state["epoch"] + 1, state["best"], state["stale"]
         torch.set_rng_state(state["rng"])
@@ -136,6 +220,7 @@ def train(a):
                 if epoch < a.freeze:
                     net.backbone.eval()
             total = 0.0
+            counts = torch.zeros((3, len(CLASSES)), device=device, dtype=torch.float64)
             for x, y, valid in loader:
                 x, y, valid = [v.to(device) for v in (x, y, valid)]
                 opt.zero_grad(set_to_none=True)
@@ -147,16 +232,27 @@ def train(a):
                     loss = (
                         nn.functional.smooth_l1_loss(pred, y)
                         if reg
-                        else (
-                            nn.functional.binary_cross_entropy_with_logits(
-                                pred, y, reduction="none"
+                        else segmentation_loss(pred, y, valid, a.loss)
+                    )
+                    if training and a.teacher:
+                        target = teacher_predictions(a.teacher, x)
+                        loss = (
+                            0.75 * loss
+                            + 0.25
+                            * nn.functional.binary_cross_entropy_with_logits(
+                                pred.float(), target.sigmoid()
                             )
-                            * valid
-                        ).sum()
-                        / valid.expand_as(y).sum()
+                        )
+                if not training and not reg:
+                    detected = (pred > 0) & valid
+                    truth = (y > 0) & valid
+                    counts += torch.stack(
+                        [f.sum((0, 2, 3)) for f in (detected & truth, detected, truth)]
                     )
                 if training:
                     scaler.scale(loss).backward()
+                    scaler.unscale_(opt)
+                    nn.utils.clip_grad_norm_(net.parameters(), a.clip)
                     scaler.step(opt)
                     scaler.update()
                 total += loss.item() * len(x)
@@ -164,24 +260,39 @@ def train(a):
             print(epoch, "train" if training else "val", value, flush=True)
         if not np.isfinite(value):
             raise RuntimeError("nonfinite loss")
+        scheduler.step(value)
+        metrics = {"epoch": epoch, "validation": value, "lr": opt.param_groups[0]["lr"]}
+        if not reg:
+            metrics["iou"] = {
+                k: (tp / (pos + gt - tp) if pos + gt else None)
+                for k, (tp, pos, gt) in zip(CLASSES, counts.T.cpu().tolist())
+            }
+        with (a.out / "metrics.jsonl").open("a") as f:
+            print(json.dumps(metrics), file=f)
         improved = value < best
         stale = 0 if improved else stale + 1
         best = min(best, value)
         state = {
             "model": net.state_dict(),
+            "lineage": lineage,
+            "scheduler": scheduler.state_dict(),
+            "loss": a.loss,
+            "cuda_rng": torch.cuda.get_rng_state_all() if amp else None,
             "opt": opt.state_dict(),
             "epoch": epoch,
             "best": best,
             "stale": stale,
             "dataset": digest,
+            "content": content.hexdigest(),
+            "groups": sorted({r["group"] for r in rows if r["split"] != "test"}),
             "scaler": scaler.state_dict(),
             "rng": torch.get_rng_state(),
             "python_rng": random.getstate(),
             "version": a.out.name,
         }
-        torch.save(state, a.out / "last.pt")
+        save(state, a.out / "last.pt")
         if improved:
-            torch.save(state, a.out / "best.pt")
+            save(state, a.out / "best.pt")
         if stale >= a.patience:
             break
     net.load_state_dict(
@@ -189,7 +300,8 @@ def train(a):
     )
     net.cpu().eval()
     sample = next(iter(loaders[1]))[0][:1]
-    path = a.out / (a.out.name + ".onnx")
+    final = a.out / (a.out.name + ".onnx")
+    path = a.out / "candidate.tmp"
     torch.onnx.export(
         net,
         sample,
@@ -199,10 +311,25 @@ def train(a):
         output_names=["prediction"],
         dynamo=False,
     )
-    ref = net(sample).detach().numpy()
-    out = run(path, sample.numpy())[0]
-    np.testing.assert_allclose(out, ref, atol=2e-4, rtol=1e-4)
-    print("max_abs_diff", np.max(abs(out - ref)))
+    from bottle_volume.models import session
+
+    session.cache_clear()
+    diffs = []
+    with torch.inference_mode():
+        for item, _, _ in torch.utils.data.Subset(
+            loaders[1].dataset, range(min(5, len(loaders[1].dataset)))
+        ):
+            ref = net(item[None]).numpy()
+            out = run(path, item[None].numpy())[0]
+            np.testing.assert_allclose(out, ref, atol=2e-4, rtol=1e-4, equal_nan=False)
+            diffs.append(float(np.max(abs(out - ref))))
+    path.replace(final)
+    print(
+        "max_abs_diff",
+        max(diffs),
+        "sha256",
+        hashlib.sha256(final.read_bytes()).hexdigest(),
+    )
 
 
 if __name__ == "__main__":
@@ -220,4 +347,10 @@ if __name__ == "__main__":
         p.add_argument("--" + key, type=type(v), default=v)
     for key in ["resume", "scratch", "regression"]:
         p.add_argument("--" + key, action="store_true")
+    p.add_argument("--init-checkpoint", type=Path)
+    p.add_argument("--clip", type=float, default=2.0)
+    p.add_argument("--teacher", type=Path)
+    p.add_argument("--teacher-sha")
+    p.add_argument("--teacher-cache", type=Path)
+    p.add_argument("--loss", choices=["bce", "hybrid"], default="hybrid")
     train(p.parse_args())

@@ -60,8 +60,9 @@ def test_rollback(tmp_path):
     a = tmp_path / "old"
     a.touch()
     point(tmp_path / "previous.onnx", a)
-    rollback(tmp_path)
-    assert (tmp_path / "current.onnx").resolve() == a
+    with pytest.raises(OSError):
+        rollback(tmp_path)
+    assert not (tmp_path / "current.onnx").exists()
     report = {
         "manifest_sha": "test",
         "mode": "AUTO",

@@ -42,21 +42,65 @@ def install():
     temp.replace(ROOT / "nano.onnx")
 
 
+class ModelError(RuntimeError):
+    pass
+
+
 @lru_cache(maxsize=5)
-def session(path: Path) -> ort.InferenceSession:
-    data = path.read_bytes()
-    if path == ROOT / "nano.onnx" and hashlib.sha256(data).hexdigest() != SHA:
-        raise RuntimeError("Invalid NanoDet")
+def session(path: Path, expected: str | None = None) -> ort.InferenceSession:
+    if path == ROOT / "nano.onnx":
+        expected = SHA
+    try:
+        if not path.is_file() or path.stat().st_size > 256 * 1024**2:
+            raise ModelError("invalid model file")
+        data = path.read_bytes()
+    except OSError as exc:
+        raise ModelError("unavailable model") from exc
+    if expected and hashlib.sha256(data).hexdigest() != expected:
+        raise ModelError("checksum mismatch")
     o = ort.SessionOptions()
     o.intra_op_num_threads = THREADS
     o.inter_op_num_threads = 1
     o.log_severity_level = 3
-    return ort.InferenceSession(data, o, providers=["CPUExecutionProvider"])
+    try:
+        return ort.InferenceSession(data, o, providers=["CPUExecutionProvider"])
+    except Exception as exc:
+        raise ModelError("invalid ONNX") from exc
+
+
+@lru_cache(maxsize=3)
+def validate_seg(path: Path, digest: str):
+    if not digest or len(digest) != 64:
+        raise ModelError("missing checkpoint checksum")
+    s = session(path, digest)
+    ins, outs = s.get_inputs(), s.get_outputs()
+    if (
+        len(ins) != 1
+        or len(outs) != 1
+        or ins[0].shape != [1, 3, 256, 256]
+        or outs[0].shape != [1, len(CLASSES), 256, 256]
+        or any(t.type != "tensor(float)" for t in ins + outs)
+    ):
+        raise ModelError("invalid segmentation contract")
+    infer(s, np.zeros((1, 3, 256, 256), dtype="f"))
+    return s
+
+
+def infer(s, x):
+    try:
+        outputs = s.run(
+            None, {s.get_inputs()[0].name: x.astype(np.float32, copy=False)}
+        )
+    except Exception as exc:
+        raise ModelError("inference failed") from exc
+    if not all(np.isfinite(v).all() for v in outputs):
+        raise ModelError("nonfinite model output")
+    return outputs
 
 
 def run(path: Path, x: np.ndarray):
     s = session(path)
-    return s.run(None, {s.get_inputs()[0].name: x.astype(np.float32)})
+    return infer(s, x)
 
 
 def detect(rgb: np.ndarray) -> list:
@@ -93,12 +137,13 @@ def detect(rgb: np.ndarray) -> list:
     ]
 
 
-def semantic(rgb: np.ndarray, path: Path, tta: bool) -> dict:
+def semantic(rgb: np.ndarray, path: tuple[Path, str], tta: bool) -> dict:
     """Multilabel full-frame adapter for our training export."""
     x = cv.resize(rgb, (256, 256)).transpose(2, 0, 1)[None] / 255.0
-    z = expit(run(path, x)[0][0])
+    s = validate_seg(*path)
+    z = expit(infer(s, x)[0][0])
     if tta:
-        z = (z + expit(run(path, x[:, :, :, ::-1])[0][0])[:, :, ::-1]) / 2
+        z = (z + expit(infer(s, x[:, :, :, ::-1])[0][0])[:, :, ::-1]) / 2
     return {
         name: cv.resize(p, rgb.shape[1::-1]) for name, p in zip(CLASSES, z, strict=True)
     }
@@ -111,9 +156,14 @@ def relative_depth(rgb: np.ndarray, path: Path) -> np.ndarray:
         0.224,
         0.225,
     ]
-    return cv.resize(
-        run(path, x.transpose(2, 0, 1)[None])[0].squeeze(), rgb.shape[1::-1]
-    )
+    digest = os.getenv("DEPTH_SHA256")
+    if not digest:
+        raise ModelError("depth checksum required")
+    s = session(path, digest)
+    depth = infer(s, x.transpose(2, 0, 1)[None])[0].squeeze()
+    if depth.ndim != 2:
+        raise ModelError("depth output")
+    return cv.resize(depth, rgb.shape[1::-1])
 
 
 if __name__ == "__main__":

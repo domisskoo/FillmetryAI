@@ -104,7 +104,7 @@ def test_api_limits(monkeypatch):
 )
 def test_real_onnx(tmp_path, monkeypatch):
     monkeypatch.delenv("API_KEY", raising=False)
-    monkeypatch.delenv("ENV", raising=False)
+    monkeypatch.setenv("ENV", "local")
     client = TestClient(app)
     assert client.get("/ready").is_success
     row = generate(tmp_path, 14)
@@ -116,7 +116,8 @@ def test_real_onnx(tmp_path, monkeypatch):
     )
     assert response.is_success
     r = response.json()
-    assert r["profile"]["paired"]
+    assert not r["profile"]["paired"]
+    assert "second_view_rejected" in r["warnings"]
     assert r["level"] == pytest.approx(row["level"], abs=0.025)
     monkeypatch.setattr(models, "detect", lambda *_: pytest.fail("inference repeated"))
     corrected = client.post(

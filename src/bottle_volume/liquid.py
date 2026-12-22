@@ -19,7 +19,9 @@ def locate(
     roi = strip(rgb)
     gray = cv.cvtColor(roi, cv.COLOR_RGB2GRAY)
     enhanced = cv.createCLAHE(1.6, (4, 8)).apply(gray)
-    edges = cv.Canny(enhanced, 45, 115)
+    noise = float(np.median(np.abs(np.diff(gray.astype(float), axis=1))))
+    low = float(np.clip(noise * 6, 22, 55))
+    edges = cv.Canny(enhanced, low, low * 2.5)
     k = max(3, n // 65)
 
     def change(a):
@@ -63,15 +65,32 @@ def locate(
                 votes[(b + e) // 2] = 1
         signals["line"] = spread(votes)
         score += 0.1 * signals["line"]
-    if "liquid" in maps:
-        fill = (strip(maps["liquid"]) > 0.5).mean(1)
-        signals["mask"] = np.maximum(0, np.roll(fill, -k) - np.roll(fill, k))
+    # A narrow dark meniscus lies below both local brightness plateaus.
+    # Require bilateral support and a sustained change, unlike a printed rule.
+    g = gray.astype(float)
+    smooth = uniform_filter1d(g, k, axis=0)
+    above, below = np.roll(smooth, k, axis=0), np.roll(smooth, -k, axis=0)
+    dip = np.minimum(above, below) - g
+    support = (dip > max(9, noise * 3)).mean(axis=1)
+    band = maximum_filter1d(support, max(5, k))
+    signals["meniscus"] = band
+    interface = (band > 0.55) & (color > max(6, noise * 2))
+    score += 0.6 * band * interface
+    liquid = maps.get("liquid", maps.get("filled"))
+    if liquid is not None:
+        fill = strip(liquid).mean(1)
+        radius = max(k, int(0.035 * n))
+        signals["mask"] = np.maximum(0, np.roll(fill, -radius) - np.roll(fill, radius))
         score += 0.28 * signals["mask"]
     if "surface" in maps:
         signals["surface"] = strip(maps["surface"]).mean(1)
         score += 0.22 * signals["surface"]
-    score[: int(0.115 * n)] = 0
-    score[int(0.89 * n) :] = 0
+    # Near the neck or heel a generic transition cannot prove a level.
+    z = np.arange(n) / n
+    score[((z < 0.115) | (z > 0.89)) & ~interface] = 0
+    score[(z < 0.08) | (z > 0.945)] = 0
+    if label.mean() > 0.7:
+        return None, label, {}, "occluded"
     peaks = find_peaks(score, distance=max(6, n // 20), height=0.28)[0]
     ranked = sorted(peaks, key=lambda i: -score[i])
     report = {
@@ -87,8 +106,20 @@ def locate(
     i = ranked[0]
     if label[max(i - k, 0) : i + k].any():
         return None, label, report, "occluded"
+    # A pair of horizontal edges enclosing text may be a label. Without
+    # a meniscus or a matching semantic transition do not select either.
+    if (
+        len(ranked) > 1
+        and not interface[i]
+        and signals.get("mask", np.zeros(n))[i] < 0.4
+    ):
+        return None, label, report, "ambiguous_label_edges"
     if len(ranked) > 1 and score[ranked[1]] > 0.76 * score[i]:
         return None, label, report, "conflicting_edges"
+    if interface[i]:
+        points = np.flatnonzero((abs(np.arange(n) - i) <= k) & (support > 0.55))
+        if len(points):
+            i = int(np.median(points))
     if color[i] < 8 and signals.get("mask", np.zeros(n))[i] < 0.4:
         return None, label, report, "weak_interface"
     # Robust line support with RANSAC and optional quadratic meniscus fit.
@@ -110,10 +141,23 @@ def locate(
         return None, label, report, "weak_consensus"
     fit = np.polyfit(xs[best] - 48, ys[best], 2 if accurate else 1)
     report["fit"] = fit.tolist()
-    level = float(fit[-1] / n)
+    level = float((i + 0.5) / n) if interface[i] else float(fit[-1] / n)
+    report["support"] = len(np.unique(xs[best])) / 96
+    report["meniscus"] = bool(interface[i])
+    report["sigma"] = float(max(1, np.std(ys[best])) / n)
     report["disagreement"] = float(
         np.mean([abs(v - level) for v in report["methods"].values()])
     )
+    if report["meniscus"]:
+        report["disagreement"] = float(
+            np.mean(
+                [
+                    abs(v - level)
+                    for k, v in report["methods"].items()
+                    if k in ("meniscus", "mask", "surface")
+                ]
+            )
+        )
     if (
         "mask" in signals
         and signals["mask"].max() > 0.5

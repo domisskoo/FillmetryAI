@@ -1,4 +1,4 @@
-"""Local atomic promotion and rollback. Restart workers after promotion."""
+"""Promote immutable artifacts only with trusted paired holdout reports."""
 
 import hashlib
 import json
@@ -7,16 +7,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bottle_volume.models import session
+from bottle_volume.models import SHA, validate_seg
 
 
 def point(link: Path, target: Path):
     tmp = link.with_suffix(".pending")
-    tmp.symlink_to(target.resolve(strict=True))
+    tmp.symlink_to(os.path.relpath(target.resolve(strict=True), link.parent.resolve()))
     os.replace(tmp, link)
 
 
-def promote(root: Path, model: Path, previous: dict, candidate: dict):
+def gate(previous: dict, candidate: dict):
     if (
         previous["manifest_sha"] != candidate["manifest_sha"]
         or candidate["split"] != "test"
@@ -24,30 +24,86 @@ def promote(root: Path, model: Path, previous: dict, candidate: dict):
         or candidate["mode"] != previous["mode"]
     ):
         raise ValueError("incompatible reports")
-    if set(candidate["groups"]["source"]) != {"measured"}:
-        raise ValueError("real measurements required")
-    a, b = previous["overall"], candidate["overall"]
+    for report in (previous, candidate):
+        if set(report["groups"]["source"]) != {"measured"}:
+            raise ValueError("real measurements required")
+        if not report.get("samples") or any(
+            r["source"] != "measured" for r in report["samples"]
+        ):
+            raise ValueError("no measurements")
+    pairs = list(zip(previous["samples"], candidate["samples"], strict=True))
+    if any(a["image_id"] != b["image_id"] for a, b in pairs):
+        raise ValueError("different inputs")
+    baseline, proposed = previous["overall"], candidate["overall"]
+    common = [
+        (abs(a["accepted"]), abs(b["accepted"]))
+        for a, b in pairs
+        if a["ok"] and b["ok"]
+    ]
     if (
-        not b["accepted"]
-        or b["success"] < a["success"]
-        or (a["accepted"] and b["accepted"]["mae"] > a["accepted"]["mae"])
+        not proposed["accepted"]
+        or proposed["success"] < baseline["success"]
+        or proposed["accepted"]["mae"] >= 20
+        or proposed["accepted_visible"] is None
+        or proposed["accepted_visible"] <= 0.9
+        or proposed["false_accept_per_input"] > baseline["false_accept_per_input"]
+        or sum(b - a for a, b in common) > 0
+        or baseline["accepted"]
+        and proposed["accepted"]["mae"] > baseline["accepted"]["mae"]
     ):
-        raise ValueError("regression")
-    if candidate["version"].split("+")[-1] != model.stem:
-        raise ValueError("wrong checkpoint")
-    if hashlib.sha256(model.read_bytes()).hexdigest() != candidate["model_sha"]:
-        raise ValueError("model digest changed")
-    session(model)
-    subprocess.run([sys.executable, "-m", "pytest", "-q"], check=True)
+        raise ValueError("regression or unmet acceptance criteria")
+
+
+def promote(root: Path, model: Path, previous: dict, candidate: dict):
+    gate(previous, candidate)
     root.mkdir(exist_ok=True, parents=True)
     current = root / "current.onnx"
+    if previous["model_sha"] != (current.resolve().stem if current.exists() else SHA):
+        raise ValueError("wrong baseline")
+    digest = hashlib.sha256(model.read_bytes()).hexdigest()
+    if digest != candidate["model_sha"]:
+        raise ValueError("model digest changed")
+    validate_seg(model, digest)
+    subprocess.run(
+        [sys.executable, "-m", "pytest", "-q"],
+        check=True,
+        env={
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("SEG_MODEL", "SEG_SHA256", "ENV", "API_KEY")
+        },
+    )
+    target = root / (digest + ".onnx")
+    if not target.exists():
+        temp = root / (digest + ".tmp")
+        with temp.open("xb") as f:
+            f.write(model.read_bytes())
+        temp.replace(target)
+    validate_seg(target, digest)
+    target.with_suffix(".json").write_text(
+        json.dumps(
+            {
+                "sha256": digest,
+                "version": candidate["version"],
+                "holdout": candidate["manifest_sha"],
+                "overall": candidate["overall"],
+            }
+        )
+    )
     if current.exists():
         point(root / "previous.onnx", current)
-    point(current, model)
+    point(current, target)
 
 
 def rollback(root: Path):
-    point(root / "current.onnx", root / "previous.onnx")
+    target = (root / "previous.onnx").resolve(strict=True)
+    if (
+        target.parent != root.resolve()
+        or json.loads(target.with_suffix(".json").read_text())["sha256"] != target.stem
+    ):
+        raise ValueError("invalid rollback")
+    validate_seg(target, target.stem)
+    point(root / "current.onnx", target)
 
 
 if __name__ == "__main__":

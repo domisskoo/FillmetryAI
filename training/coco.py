@@ -22,6 +22,11 @@ def convert(path: Path, out: Path, groups: dict):
         name = im["file_name"]
         if name not in groups:
             continue
+        if (
+            not (path.parent / name).resolve().is_relative_to(path.parent.resolve())
+            or type(im["id"]) is not int
+        ):
+            raise ValueError("unsafe COCO path")
         masks = np.zeros((len(CLASSES), im["height"], im["width"]), np.uint8)
         for ann in by[im["id"]]:
             label = categories[ann["category_id"]]

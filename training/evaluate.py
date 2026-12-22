@@ -11,14 +11,14 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-from bottle_volume.engine import Engine, models
+from bottle_volume.engine import Engine
 from bottle_volume.models import run
 
 from .dataset import load
 
 
 def errors(values: list) -> dict:
-    if not values:
+    if len(values) == 0:
         return {}
     delta = np.asarray(values)
     e = np.abs(delta)
@@ -44,6 +44,16 @@ def summarize(records: list) -> dict:
     return dict(
         n=len(records),
         success=mean("ok"),
+        manual=mean("review"),
+        no_estimate=mean("missing"),
+        false_accept_per_input=mean("wrong"),
+        false_accept_given_accepted=sum(column("wrong")) / sum(column("ok"))
+        if sum(column("ok"))
+        else None,
+        accepted_visible=sum(r["ok"] and bool(r["visible"]) for r in records)
+        / sum(bool(r["visible"]) for r in records)
+        if any(r["visible"] for r in records)
+        else None,
         rejected=mean("rejected"),
         detected=mean("detected"),
         surface_mae_fraction=mean("level_error"),
@@ -61,6 +71,12 @@ def summarize(records: list) -> dict:
 def evaluate(a):
     rows = load(a.manifest)
     engine = Engine()
+    if a.sam:
+        from .sam_teacher import CHECKSUM, Teacher
+
+        engine = Engine(Teacher(a.sam))
+        engine.digest = CHECKSUM
+        engine.version = "0.2.0+SAM2-small"
     records = []
     for row in rows:
         if a.split != "all" and row["split"] != a.split:
@@ -80,7 +96,19 @@ def evaluate(a):
         rec = dict(
             ms=1000 * (time.perf_counter() - start),
             ok=result.status == "success",
-            rejected=result.level is None,
+            rejected=result.status
+            in ("measurement_impossible", "second_image_required"),
+            review=result.status == "manual_review_required",
+            missing=result.level is None,
+            wrong=result.status == "success"
+            and (
+                abs(result.estimated_remaining_ml - true) > 20
+                or row.get("visible") is False
+            ),
+            image_id=hashlib.sha256(data).hexdigest(),
+            reason=result.warnings,
+            group=row["group"],
+            bottle_id=row["bottle_id"],
             detected=result.profile is not None,
             fill=int(4 * true / cap),
             **{
@@ -120,6 +148,8 @@ def evaluate(a):
                     union = (pred | gt).sum()
                     if union:
                         rec[name] = float((pred & gt).sum() / union)
+        row.pop("features", None)
+        row.pop("extended_features", None)
         if result.level is None:
             continue
         y = result.level
@@ -143,6 +173,19 @@ def evaluate(a):
             max(p.width) / (p.height_mm or 1),
             p.full,
             cap / 1000,
+        ]
+        widths = np.array(p.width)
+        row["extended_features"] = row["features"] + [
+            p.heel,
+            float(np.median(p.wall) / widths.max()),
+            p.sigma_level,
+            p.perspective,
+            p.view_quality,
+            *np.interp(
+                np.linspace(0.05, 0.95, 10),
+                np.linspace(0, 1, len(widths)),
+                widths / widths.max(),
+            ).tolist(),
         ]
         if a.regressor:
             residual = float(run(a.regressor, np.array([row["features"]]))[0].item())
@@ -168,9 +211,8 @@ def evaluate(a):
     }
     return {
         "version": engine.version,
-        "model_sha": hashlib.sha256(engine.path.read_bytes()).hexdigest()
-        if engine.path
-        else models.SHA,
+        "model_sha": engine.digest,
+        "samples": records,
         "machine": platform.machine(),
         "split": a.split,
         "mode": a.mode,
@@ -190,5 +232,6 @@ if __name__ == "__main__":
     parser.add_argument("--mode", default="AUTO")
     parser.add_argument("--features", type=Path)
     parser.add_argument("--masks", action="store_true")
+    parser.add_argument("--sam", type=Path)
     parser.add_argument("--regressor", type=Path)
     print(json.dumps(evaluate(parser.parse_args()), indent=2))

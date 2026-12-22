@@ -1,12 +1,28 @@
 services:
   engine:
     build: .
-    ports: ["127.0.0.1:8000:8000"]
+    ports: ["127.0.0.1:${PORT:-8000}:8000"]
     environment:
       API_KEY: ${API_KEY:?Set API_KEY}
+      SEG_MODEL: ${SEG_MODEL:-}
+      SEG_SHA256: ${SEG_SHA256:-}
+      RATE_PER_MINUTE: ${RATE_PER_MINUTE:-60}
+      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-30}
+      MAX_INFLIGHT: ${MAX_INFLIGHT:-1}
+      CPU_THREADS: ${CPU_THREADS:-2}
+    volumes:
+      - ${MODEL_STORE:-./models/registry}:/registry:ro
     mem_limit: ${MEM_LIMIT:-4g}
     cpus: 2
     read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
     tmpfs:
       - /tmp:size=128m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready',timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 12s
     restart: unless-stopped

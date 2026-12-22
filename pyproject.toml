@@ -4,7 +4,7 @@ build-backend="setuptools.build_meta"
 
 [project]
 name="bottle-volume"
-version="0.1.0"
+version="0.2.0"
 requires-python=">=3.11"
 dependencies=["numpy>=1.26,<3","scipy>=1.12,<2","opencv-python-headless>=4.10,<5","onnxruntime>=1.20,<2","Pillow>=11.3","fastapi>=0.116,<1","pydantic>=2.10,<3","python-multipart>=0.0.22","uvicorn>=0.32"]
 
@@ -17,3 +17,6 @@ fillmetry="bottle_volume.cli:main"
 
 [tool.setuptools.packages.find]
 where=["src"]
+
+[tool.pytest.ini_options]
+pythonpath=["."]
