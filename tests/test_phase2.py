@@ -231,3 +231,20 @@ def test_gate_rejects_regressions_and_simulations():
             gate(report, {**report, "overall": {**report["overall"], **change}})
     with pytest.raises(ValueError, match="real measurements"):
         gate(report, {**report, "groups": {"source": {"simulation": {}}}})
+
+
+def test_deployment_review_policy(monkeypatch):
+    monkeypatch.setenv("API_KEY", "key")
+    monkeypatch.setenv("REQUIRE_REVIEW", "1")
+    monkeypatch.setattr(api, "engine", engine())
+    c = TestClient(api.app, headers={"X-API-Key": "key"})
+    assert c.get("/v1/model-info").json()["require_review"]
+    for fields in ({"nominal_capacity_ml": 700}, {"ocr": "false"}):
+        r = c.post(
+            "/v1/analyze",
+            files={"photo": image()},
+            data={**fields, "min_reliability": 0, "diagnostics": True},
+        ).json()
+        assert r["status"] == "manual_review_required" and r["manual_review_required"]
+        assert r["diagnostics"]["annotated"]
+        assert "deployment_review_policy" in r["warnings"] and r["profile_signature"]

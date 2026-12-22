@@ -30,6 +30,11 @@ requests = deque()
 workers = threading.BoundedSemaphore(int(os.getenv("MAX_INFLIGHT", "1")))
 
 
+def require_review() -> bool:
+    """Server policy is independent of request parameters."""
+    return os.getenv("REQUIRE_REVIEW", "0") != "0"
+
+
 def sign(profile: Profile) -> str:
     return hmac.digest(SIGNING_KEY, profile.model_dump_json().encode(), "sha256").hex()
 
@@ -124,6 +129,7 @@ def info():
         "provider": "CPUExecutionProvider",
         "classes": models.CLASSES if engine.path else ["bottle_box"],
         "interval_calibrated": False,
+        "require_review": require_review(),
     }
 
 
@@ -166,7 +172,10 @@ def analyze(
             raise HTTPException(429, "busy")
         try:
             result = engine.analyze(
-                read(photo), read(second) if second else None, **options.model_dump()
+                read(photo),
+                read(second) if second else None,
+                require_review=require_review(),
+                **options.model_dump(),
             )
         finally:
             workers.release()

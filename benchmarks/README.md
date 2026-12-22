@@ -1,4 +1,37 @@
-# CPU benchmark
+# Měření verze 0.2
+
+[Výsledky a interpretace](../PHASE2_REPORT.md) · [Naměřená data](phase2.json) · [Příprava vah a Cycles](../training/README.md)
+
+Příkazy spusťte z kořene po instalaci, stažení NanoDet a aktivaci prostředí. Každý proces běží zvlášť. Pro první srovnání použijte na stejných manifestech také checkout d5a5e0c v samostatném adresáři s vlastním prostředím. Výchozí --split test používá hash rodiny. Zde jsou celé rozsahy výslovně předem oddělené, proto používáme --split all. V žádné z těchto sond se automaticky nedosazuje správná hladina ani tvar.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 CPU_THREADS=2
+unset SEG_MODEL SEG_SHA256
+mkdir -p data runs
+python -m training.synthetic data --count 24 > data/sim.jsonl
+python -m training.synthetic data --start 5000 --count 120 > data/hold.jsonl
+python -m training.synthetic data --start 8000 --count 160 > data/blind.jsonl
+for set in sim hold blind ray/resumed single/set check/set; do
+  python -m training.evaluate "data/$set.jsonl" --split all --masks > "runs/${set//\//-}.json"
+done
+for m in FAST AUTO ACCURATE; do
+  python -m training.evaluate data/sim.jsonl --split all --masks --mode "$m" > "runs/$m.json"
+done
+for f in runs/surface2/surface2.onnx runs/distilled/distilled.onnx runs/int8.onnx; do
+  SEG_MODEL="$f" SEG_SHA256="$(sha256sum "$f" | cut -d' ' -f1)" python -m training.evaluate data/sim.jsonl --split all --masks > "$f.json"
+done
+python -m training.evaluate data/dev2.jsonl --split all --features data/fdev.jsonl
+python -m training.evaluate data/blind.jsonl --split all --features data/fblind.jsonl
+python -m training.regression data/fdev.jsonl data/fblind.jsonl
+python -m training.train data/fdev.jsonl runs/mlp2 --regression --epochs 25 --batch 16
+python -m training.evaluate data/blind.jsonl --split all --regressor runs/mlp2/mlp2.onnx
+```
+
+Jména sim, hold a blind v JSON označují 24, 120 a 160 snímků sim1. Na sadě hold jsme odhalili chyby na etiketách. Blind se nepoužila pro učení, její výsledky jsme viděli před dodatečnou kontrolou odlesků. Slouží nyní k regresnímu srovnání. Sady ray, single a check odpovídají výše uvedeným manifestům Cycles. Old je reprodukce d5a5e0c. BeforeGuard označuje průběžnou verzi před ochranou proti odleskům, beforeLabel před kontrolou etiket. Idle označuje izolované měření na 24 snímcích. Ostatní běhy mohly sdílet CPU s renderováním či testy. Nové trénování po změně loss nebo závislostí nezaručuje stejný hash. Historické modelové experimenty SAM a první regrese použily verzi před kontrolou odlesků.
+
+Souhrn **accepted** zahrnuje jen status success, **geometry** zahrnuje také číselné výsledky ke kontrole. **Manual** zahrnuje i žádosti o ruční hladinu bez čísla. **Rejected** ve verzi 0.2 zahrnuje nemožnost měření a žádost o nový snímek. Starý rejected znamenal chybějící číslo. **Wrong** značí automatické přijetí při chybě přes 20 ml nebo neviditelné referenční hladině. Uvádíme podíl na všech vstupních snímcích i na přijatých. IoU prázdného sjednocení je vynecháno, chybějící predikce se počítá jako prázdná maska. Chyba hladiny se vztahuje na viditelnou anotaci s číselným výsledkem. Interval se vyhodnocuje u všech číselných odhadů. Čas zahrnuje zpracování bajtů po výsledek, případně diagnostiku, bez HTTP a bez následné regresní korekce. RSS je maximum celého procesu. U SAM se učitel inicializuje před časováním. JSON je zkrácený o jednotlivé snímky a většinu skupin. Příkazy generují plné reporty.
+
+# Historický benchmark d5a5e0c (spouštět na daném commitu)
 
 Experiment na 24 generovaných scénách sim1 s indexy 0–23. Linux x86‑64, limit dvou CPU, Python 3.12, ORT CPU se dvěma vlákny, OpenCV s jedním. Každý režim běžel v novém procesu. Latence zahrnuje dekódování, inicializaci při prvním volání, inference, geometrii a diagnostiku. Nezahrnuje HTTP ani čtení souborů. Paměť je maximální RSS procesu včetně Pythonu. Všechny varianty dostaly nominální kapacitu simulace. OCR a druhý pohled byly vypnuty.
 

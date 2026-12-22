@@ -8,7 +8,7 @@ from typing import Literal
 
 import cv2 as cv
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from . import diagnostics, liquid, models, ocr, uncertainty
 from . import preprocessing as prep
@@ -77,6 +77,7 @@ class Result(BaseModel):
     profile: Profile | None = None
     metrics: dict = {}
     diagnostics: dict = {}
+    _render_inputs: tuple | None = PrivateAttr(default=None)
 
 
 def recalculate(
@@ -149,7 +150,14 @@ class Engine:
             return models.validate_seg(self.path, self.digest)
         return models.session(models.ROOT / "nano.onnx")
 
-    def analyze(self, photo: bytes, second: bytes | None = None, **kwargs) -> Result:
+    def analyze(
+        self,
+        photo: bytes,
+        second: bytes | None = None,
+        *,
+        require_review: bool = False,
+        **kwargs,
+    ) -> Result:
         opt = Options(**kwargs)
         original = prep.decode(photo)
         side = prep.decode(second) if second is not None else None
@@ -195,7 +203,17 @@ class Engine:
                 and not result.manual_review_required
             ):
                 break
-        return select(candidates)
+        best = select(candidates)
+        if require_review and best.status in ("success", "relative_success"):
+            best.status = "manual_review_required"
+            best.manual_review_required = True
+            best.warnings.append("deployment_review_policy")
+        if best._render_inputs is not None:
+            best.diagnostics.update(
+                diagnostics.render(*best._render_inputs, best.profile, best)
+            )
+            best._render_inputs = None
+        return best
 
     def _pass(self, original, side, opt, accurate):
         rgb = prep.resize(original, accurate)
@@ -352,9 +370,8 @@ class Engine:
         if opt.intrinsics:
             result.metrics.update(intrinsics=opt.intrinsics, distortion=opt.distortion)
         if opt.diagnostics:
-            result.diagnostics = diagnostics.render(
-                rgb, mask, maps, label, t, c, profile, result
-            )
+            # Render only the selected pass, including any final review decision.
+            result._render_inputs = (rgb, mask, maps, label, t, c)
             if accurate and os.getenv("DEPTH_MODEL"):
                 try:
                     depth = models.relative_depth(rgb, Path(os.environ["DEPTH_MODEL"]))
