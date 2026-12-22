@@ -1,0 +1,12 @@
+services:
+  engine:
+    build: .
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      API_KEY: ${API_KEY:?Set API_KEY}
+    mem_limit: ${MEM_LIMIT:-4g}
+    cpus: 2
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    restart: unless-stopped
