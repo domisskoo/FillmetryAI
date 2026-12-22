@@ -49,11 +49,11 @@ async def limits(request: Request, call_next):
         response = await call_next(request)
         log.info(
             json.dumps(
-                dict(
-                    path=request.url.path,
-                    status=response.status_code,
-                    ms=round(1000 * (time.monotonic() - start)),
-                )
+                {
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "ms": round(1000 * (time.monotonic() - start)),
+                }
             )
         )
         return response
@@ -77,12 +77,12 @@ def ready():
 
 @app.get("/v1/model-info")
 def info():
-    return dict(
-        version=engine.version,
-        provider="CPUExecutionProvider",
-        classes=models.CLASSES if engine.path else ["bottle_box"],
-        interval_calibrated=False,
-    )
+    return {
+        "version": engine.version,
+        "provider": "CPUExecutionProvider",
+        "classes": models.CLASSES if engine.path else ["bottle_box"],
+        "interval_calibrated": False,
+    }
 
 
 @app.post("/v1/analyze")

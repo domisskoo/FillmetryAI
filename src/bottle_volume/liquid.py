@@ -34,13 +34,13 @@ def locate(
     def spread(v):
         return maximum_filter1d(v, 5)
 
-    signals = dict(
-        color=np.clip(color / 38, 0, 1),
-        gradient=spread((grad > 40).mean(1)),
-        edge=spread((edges > 0).mean(1)),
-        texture=np.clip(change(texture) / 25, 0, 1),
-        chroma=np.clip(transmission / 40, 0, 1),
-    )
+    signals = {
+        "color": np.clip(color / 38, 0, 1),
+        "gradient": spread((grad > 40).mean(1)),
+        "edge": spread((edges > 0).mean(1)),
+        "texture": np.clip(change(texture) / 25, 0, 1),
+        "chroma": np.clip(transmission / 40, 0, 1),
+    }
     score = sum(
         signals[key] * weight
         for key, weight in zip(signals, [0.34, 0.27, 0.25, 0.06, 0.08])

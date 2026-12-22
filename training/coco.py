@@ -28,7 +28,7 @@ def convert(path: Path, out: Path, groups: dict):
             if label not in CLASSES:
                 continue
             if not isinstance(ann["segmentation"], list):
-                raise ValueError("COCO polygon export required")
+                raise TypeError("COCO polygon export required")
             for poly in ann["segmentation"]:
                 cv.fillPoly(
                     masks[CLASSES.index(label)],

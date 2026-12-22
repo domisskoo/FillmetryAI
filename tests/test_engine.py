@@ -131,7 +131,7 @@ def test_split(tmp_path):
 
     def save(groups):
         path.write_text(
-            "\n".join(json.dumps(dict(bottle_id="x", group=g)) for g in groups)
+            "\n".join(json.dumps({"bottle_id": "x", "group": g}) for g in groups)
         )
 
     save(["a", "a"])

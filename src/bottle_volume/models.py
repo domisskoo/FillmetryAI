@@ -14,7 +14,19 @@ from scipy.special import expit, softmax
 URL = "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/object_detection_nanodet/object_detection_nanodet_2022nov.onnx"
 SHA = "4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186"
 ROOT = Path(os.getenv("MODEL_DIR", "models"))
-CLASSES = "bottle liquid interior neck shoulder base cap label transparent occluded surface".split()
+CLASSES = [
+    "bottle",
+    "liquid",
+    "interior",
+    "neck",
+    "shoulder",
+    "base",
+    "cap",
+    "label",
+    "transparent",
+    "occluded",
+    "surface",
+]
 THREADS = int(os.getenv("CPU_THREADS", "2"))
 cv.setNumThreads(1)
 

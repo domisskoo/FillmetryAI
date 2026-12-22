@@ -101,11 +101,11 @@ def render(rgb, mask, maps, label, t, c, p: Profile, result) -> dict:
     )
     for j, warning in enumerate(result.warnings):
         caption(warning.replace("_", " "), 403 + j * 19, 0.42)
-    return dict(
-        annotated=encode(out[:, :, ::-1]),
-        masks={k: encode(v.astype("uint8") * 255) for k, v in layers.items()},
-        curve=p.curve().tolist(),
-        contour=cv.findContours(
+    return {
+        "annotated": encode(out[:, :, ::-1]),
+        "masks": {k: encode(v.astype("uint8") * 255) for k, v in layers.items()},
+        "curve": p.curve().tolist(),
+        "contour": cv.findContours(
             mask.astype("uint8"), cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE
         )[0][0][:, 0].tolist(),
-    )
+    }

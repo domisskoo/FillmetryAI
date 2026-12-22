@@ -13,20 +13,22 @@ def test_polygon(tmp_path):
     path = tmp_path / "a.json"
     path.write_text(
         json.dumps(
-            dict(
-                categories=[dict(id=1, name="bottle")],
-                images=[dict(id=3, height=20, width=20, file_name="foo.jpg")],
-                annotations=[
-                    dict(
-                        image_id=3,
-                        category_id=1,
-                        segmentation=[[1, 1, 1, 10, 10, 10, 10, 1]],
-                    )
+            {
+                "categories": [{"id": 1, "name": "bottle"}],
+                "images": [
+                    {"id": 3, "height": 20, "width": 20, "file_name": "foo.jpg"}
                 ],
-            )
+                "annotations": [
+                    {
+                        "image_id": 3,
+                        "category_id": 1,
+                        "segmentation": [[1, 1, 1, 10, 10, 10, 10, 1]],
+                    }
+                ],
+            }
         )
     )
-    r = next(convert(path, tmp_path, {"foo.jpg": dict(group="g", bottle_id="b")}))
+    r = next(convert(path, tmp_path, {"foo.jpg": {"group": "g", "bottle_id": "b"}}))
     assert np.load(tmp_path / r["annotation"])["masks"][0].sum() == 100
     assert "actual_ml" not in r
 
@@ -60,11 +62,11 @@ def test_rollback(tmp_path):
     point(tmp_path / "previous.onnx", a)
     rollback(tmp_path)
     assert (tmp_path / "current.onnx").resolve() == a
-    report = dict(
-        manifest_sha="test",
-        mode="AUTO",
-        split="test",
-        groups={"source": {"simulation": {}}},
-    )
+    report = {
+        "manifest_sha": "test",
+        "mode": "AUTO",
+        "split": "test",
+        "groups": {"source": {"simulation": {}}},
+    }
     with pytest.raises(ValueError):
         promote(tmp_path, a, report, report)

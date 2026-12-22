@@ -51,15 +51,15 @@ def import_labpics(root: Path, out: Path):
         masks = np.zeros((len(CLASSES), *m.shape), np.uint8)
         masks[0] = m > 0
         np.savez_compressed(out / (name + ".npz"), masks=masks)
-        yield dict(
-            image=str(image.resolve()),
-            annotation=name + ".npz",
-            classes=["bottle"],
-            source="LabPics",
-            group="labpics",
-            bottle_id=name,
-            train_only=True,
-        )
+        yield {
+            "image": str(image.resolve()),
+            "annotation": name + ".npz",
+            "classes": ["bottle"],
+            "source": "LabPics",
+            "group": "labpics",
+            "bottle_id": name,
+            "train_only": True,
+        }
 
 
 if __name__ == "__main__":

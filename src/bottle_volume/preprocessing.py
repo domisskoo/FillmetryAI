@@ -5,8 +5,8 @@ import cv2 as cv
 import numpy as np
 from PIL import Image, ImageOps
 
-MAX_BYTES = int(os.getenv("MAX_BYTES", 10_000_000))
-MAX_PIXELS = int(os.getenv("MAX_PIXELS", 20_000_000))
+MAX_BYTES = int(os.getenv("MAX_BYTES", "10000000"))
+MAX_PIXELS = int(os.getenv("MAX_PIXELS", "20000000"))
 
 
 def decode(data: bytes) -> np.ndarray:
@@ -39,12 +39,12 @@ def quality(rgb: np.ndarray, mask: np.ndarray) -> tuple:
     glare = cv.morphologyEx(
         bright.astype("uint8"), cv.MORPH_OPEN, np.ones((7, 3), np.uint8)
     )
-    metrics = dict(
-        sharpness=float(cv.Laplacian(gray, cv.CV_32F)[mask].var()),
-        brightness=float(v.mean()),
-        clipped=float((v > 250).mean()),
-        glare=float(glare.sum() / len(v)),
-    )
+    metrics = {
+        "sharpness": float(cv.Laplacian(gray, cv.CV_32F)[mask].var()),
+        "brightness": float(v.mean()),
+        "clipped": float((v > 250).mean()),
+        "glare": float(glare.sum() / len(v)),
+    }
     warnings = [
         k
         for k, bad in zip(

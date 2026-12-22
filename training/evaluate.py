@@ -154,7 +154,7 @@ def evaluate(a):
     grouped = {
         k: {
             str(v): summarize([r for r in records if r[k] == v])
-            for v in set(r[k] for r in records)
+            for v in {r[k] for r in records}
         }
         for k in (
             "shape",
@@ -166,19 +166,19 @@ def evaluate(a):
             "source",
         )
     }
-    return dict(
-        version=engine.version,
-        model_sha=hashlib.sha256(engine.path.read_bytes()).hexdigest()
+    return {
+        "version": engine.version,
+        "model_sha": hashlib.sha256(engine.path.read_bytes()).hexdigest()
         if engine.path
         else models.SHA,
-        machine=platform.machine(),
-        split=a.split,
-        mode=a.mode,
-        manifest_sha=hashlib.sha256(a.manifest.read_bytes()).hexdigest(),
-        peak_rss_mib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
-        overall=summarize(records),
-        groups=grouped,
-    )
+        "machine": platform.machine(),
+        "split": a.split,
+        "mode": a.mode,
+        "manifest_sha": hashlib.sha256(a.manifest.read_bytes()).hexdigest(),
+        "peak_rss_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+        "overall": summarize(records),
+        "groups": grouped,
+    }
 
 
 if __name__ == "__main__":

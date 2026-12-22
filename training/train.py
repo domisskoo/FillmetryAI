@@ -167,18 +167,18 @@ def train(a):
         improved = value < best
         stale = 0 if improved else stale + 1
         best = min(best, value)
-        state = dict(
-            model=net.state_dict(),
-            opt=opt.state_dict(),
-            epoch=epoch,
-            best=best,
-            stale=stale,
-            dataset=digest,
-            scaler=scaler.state_dict(),
-            rng=torch.get_rng_state(),
-            python_rng=random.getstate(),
-            version=a.out.name,
-        )
+        state = {
+            "model": net.state_dict(),
+            "opt": opt.state_dict(),
+            "epoch": epoch,
+            "best": best,
+            "stale": stale,
+            "dataset": digest,
+            "scaler": scaler.state_dict(),
+            "rng": torch.get_rng_state(),
+            "python_rng": random.getstate(),
+            "version": a.out.name,
+        }
         torch.save(state, a.out / "last.pt")
         if improved:
             torch.save(state, a.out / "best.pt")
@@ -209,9 +209,14 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for key in ["manifest", "out"]:
         p.add_argument(key, type=Path)
-    for key, v in dict(
-        lr=0.001, freeze=1, epochs=20, seed=42, batch=4, patience=5
-    ).items():
+    for key, v in {
+        "lr": 0.001,
+        "freeze": 1,
+        "epochs": 20,
+        "seed": 42,
+        "batch": 4,
+        "patience": 5,
+    }.items():
         p.add_argument("--" + key, type=type(v), default=v)
     for key in ["resume", "scratch", "regression"]:
         p.add_argument("--" + key, action="store_true")

@@ -25,15 +25,15 @@ def convert(root: Path, out: Path):
         masks[0] = vessel > 0
         name = hashlib.sha256(str(image).encode()).hexdigest()[:16] + ".npz"
         np.savez_compressed(out / name, masks=masks, content=content, raw_depth=depth)
-        yield dict(
-            image=str(image.resolve()),
-            annotation=name,
-            classes=["bottle"],
-            source="TransProteus",
-            group="transproteus",
-            bottle_id=str(folder),
-            train_only=True,
-        )
+        yield {
+            "image": str(image.resolve()),
+            "annotation": name,
+            "classes": ["bottle"],
+            "source": "TransProteus",
+            "group": "transproteus",
+            "bottle_id": str(folder),
+            "train_only": True,
+        }
 
 
 if __name__ == "__main__":

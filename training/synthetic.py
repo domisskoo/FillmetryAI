@@ -110,26 +110,32 @@ def generate(root: Path, index: int) -> dict:
         inner_radii=np.array([a, b]),
         exponent=exponent,
     )
-    return dict(
-        image=name + ".png",
-        annotation=name + ".npz",
-        group=name,
-        bottle_id=name,
-        shape=shape,
-        glass="tinted",
-        transparency="transparent",
-        lighting="synthetic",
-        visible=bool((surface & ~label & ~occ).any()),
-        height_mm=height,
-        level=level,
-        full=full,
-        nominal_capacity_ml=volume(full),
-        actual_ml=volume(level),
-        source="simulation",
-        camera=dict(focal_px=focal, cx=cx, cy=H / 2, distance_mm=distance, slope=slope),
-        classes=CLASSES,
-        version="sim1",
-    )
+    return {
+        "image": name + ".png",
+        "annotation": name + ".npz",
+        "group": name,
+        "bottle_id": name,
+        "shape": shape,
+        "glass": "tinted",
+        "transparency": "transparent",
+        "lighting": "synthetic",
+        "visible": bool((surface & ~label & ~occ).any()),
+        "height_mm": height,
+        "level": level,
+        "full": full,
+        "nominal_capacity_ml": volume(full),
+        "actual_ml": volume(level),
+        "source": "simulation",
+        "camera": {
+            "focal_px": focal,
+            "cx": cx,
+            "cy": H / 2,
+            "distance_mm": distance,
+            "slope": slope,
+        },
+        "classes": CLASSES,
+        "version": "sim1",
+    }
 
 
 if __name__ == "__main__":

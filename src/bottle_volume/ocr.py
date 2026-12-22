@@ -15,7 +15,7 @@ def parse(text: str) -> list[int]:
             float(match[1].replace(",", ".")) * {"ml": 1, "cl": 10}.get(match[2], 1000)
         )
         if 20 <= value <= 10000 and not re.search(
-            r"(?:lot|batch|rok)\s*[:#-]?\s*$", text[: match.start()], re.I
+            r"(?:lot|batch|rok)\s*[:#-]?\s*$", text[: match.start()], re.IGNORECASE
         ):
             values.add(value)
     return sorted(values)

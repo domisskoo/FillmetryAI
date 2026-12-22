@@ -67,7 +67,7 @@ class Profile(BaseModel):
 
 
 def silhouette(mask: np.ndarray) -> tuple:
-    y, x = np.nonzero(mask)
+    y, _x = np.nonzero(mask)
     if len(y) < 300:
         raise ValueError("no_contour")
     t, b = y.min(), y.max() + 1

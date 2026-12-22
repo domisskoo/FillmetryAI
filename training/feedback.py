@@ -37,17 +37,19 @@ def export(source: Path, out: Path):
 
             print(
                 json.dumps(
-                    dict(
-                        image=f.image,
-                        bottle_id=f.bottle_id,
-                        group=f.group,
-                        level=f.corrected_level,
-                        nominal_capacity_ml=f.confirmed_capacity_ml,
-                        source=f.evidence,
-                        actual_ml=f.remaining_ml if f.evidence == "measured" else None,
-                        reason=f.reason,
-                        version=f.prediction.model_version,
-                    )
+                    {
+                        "image": f.image,
+                        "bottle_id": f.bottle_id,
+                        "group": f.group,
+                        "level": f.corrected_level,
+                        "nominal_capacity_ml": f.confirmed_capacity_ml,
+                        "source": f.evidence,
+                        "actual_ml": f.remaining_ml
+                        if f.evidence == "measured"
+                        else None,
+                        "reason": f.reason,
+                        "version": f.prediction.model_version,
+                    }
                 ),
                 file=stream,
             )
